@@ -28,6 +28,17 @@ interface CardItem {
   created_at: string;
 }
 
+interface ActiveLockdownPost {
+  id: string;
+  card_name?: string | null;
+  card_number?: string | null;
+  set_name?: string | null;
+  reported_by_name?: string | null;
+  reported_by_id?: string | null;
+  is_active_lockdown?: boolean;
+  created_at: string;
+}
+
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL || '',
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
@@ -37,7 +48,10 @@ const PRESET_LANGUAGES = ['IT', 'EN', 'JP', 'FR', 'DE', 'ES'];
 
 export default function BinderPage() {
   const [user, setUser] = useState<any>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [userDisplayName, setUserDisplayName] = useState('Collezionista');
   const [cards, setCards] = useState<CardItem[]>([]);
+  const [activeLockdowns, setActiveLockdowns] = useState<ActiveLockdownPost[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
@@ -68,7 +82,33 @@ export default function BinderPage() {
       }
 
       setUser(authUser);
-      await fetchCards(authUser.id, active);
+
+      const { data: profileData } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', authUser.id)
+        .maybeSingle();
+
+      const resolvedName =
+        profileData?.full_name ||
+        profileData?.username ||
+        profileData?.display_name ||
+        profileData?.name ||
+        authUser.user_metadata?.full_name ||
+        authUser.user_metadata?.username ||
+        authUser.user_metadata?.name ||
+        authUser.email?.split('@')[0] ||
+        'Collezionista';
+
+      if (active) {
+        setUserDisplayName(String(resolvedName));
+        setIsAdmin(Boolean(profileData?.is_admin));
+      }
+
+      await Promise.all([
+        fetchCards(authUser.id, active),
+        fetchActiveLockdowns(active),
+      ]);
     }
 
     loadUserDataAndCards();
@@ -77,6 +117,21 @@ export default function BinderPage() {
       active = false;
     };
   }, [router]);
+
+  async function fetchActiveLockdowns(active = true) {
+    const { data, error } = await supabase
+      .from('news_posts')
+      .select('*')
+      .eq('category', 'lockdown')
+      .eq('is_active_lockdown', true)
+      .order('created_at', { ascending: false });
+
+    if (!active) return;
+
+    if (!error && data) {
+      setActiveLockdowns(data as ActiveLockdownPost[]);
+    }
+  }
 
   async function fetchCards(userId: string, active = true) {
     setErrorMsg('');
@@ -102,6 +157,85 @@ export default function BinderPage() {
     }
     setLoading(false);
   }
+
+  const findCardActiveLockdown = (card: CardItem) => {
+    const cName = card.card_name.trim().toLowerCase();
+    const cNum = (card.card_number || '').trim().toLowerCase();
+    const cSet = (card.set_name || '').trim().toLowerCase();
+
+    return activeLockdowns.find((lk) => {
+      const lName = (lk.card_name || '').trim().toLowerCase();
+      const lNum = (lk.card_number || '').trim().toLowerCase();
+      const lSet = (lk.set_name || '').trim().toLowerCase();
+      return lName === cName && lNum === cNum && lSet === cSet;
+    });
+  };
+
+  const handleActivateCardLockdown = async (card: CardItem) => {
+    if (!user) return;
+    setErrorMsg('');
+    setStatusMsg('');
+
+    const existing = findCardActiveLockdown(card);
+    if (existing) {
+      setStatusMsg(`La carta "${card.card_name}" è già in lockdown attivo.`);
+      return;
+    }
+
+    const cardNumberLabel = card.card_number || 'N/D';
+    const setNameLabel = card.set_name || 'Edizione non specificata';
+
+    const confirmed = confirm(
+      `Vuoi attivare il LOCKDOWN per "${card.card_name}" (#${cardNumberLabel} - ${setNameLabel})? Verrà pubblicato un avviso nella sezione Notizie con il tuo nome utente e solo l'amministratore potrà rimuovere il blocco.`
+    );
+    if (!confirmed) return;
+
+    const { error } = await supabase.from('news_posts').insert({
+      title: `Lockdown Carta: ${card.card_name} (#${cardNumberLabel})`,
+      category: 'lockdown',
+      summary: `Segnalato da ${userDisplayName} • Edizione: ${setNameLabel}`,
+      content: `ATTENZIONE! Lockdown attivo per la carta ${card.card_name}, ${cardNumberLabel}, dell'edizione ${setNameLabel}. Segnalazione aperta dall'utente ${userDisplayName}. Non sarà possibile aggiungere questa carta alla propria collezione fino alla fine del blocco.`,
+      card_name: card.card_name,
+      card_number: cardNumberLabel,
+      set_name: setNameLabel,
+      reported_by_name: userDisplayName,
+      reported_by_id: user.id,
+      is_active_lockdown: true,
+      is_pinned: true,
+    });
+
+    if (error) {
+      setErrorMsg(`Errore attivazione lockdown: ${error.message}`);
+      return;
+    }
+
+    await fetchActiveLockdowns(true);
+    setStatusMsg(
+      `Lockdown attivato per "${card.card_name}" (#${cardNumberLabel}) e notificato in Notizie.`
+    );
+  };
+
+  const handleReleaseCardLockdown = async (lockdownId: string, cardName: string) => {
+    if (!user || !isAdmin) return;
+    setErrorMsg('');
+    setStatusMsg('');
+
+    const { error } = await supabase
+      .from('news_posts')
+      .update({
+        is_active_lockdown: false,
+        is_pinned: false,
+      })
+      .eq('id', lockdownId);
+
+    if (error) {
+      setErrorMsg(`Errore chiusura lockdown: ${error.message}`);
+      return;
+    }
+
+    await fetchActiveLockdowns(true);
+    setStatusMsg(`Lockdown concluso dall'amministratore per "${cardName}".`);
+  };
 
   const handleSaveCardLanguage = async (cardId: string, rawLang: string) => {
     if (!user) return;
@@ -245,56 +379,103 @@ export default function BinderPage() {
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-4 sm:p-6 md:p-12 pb-24">
       <div className="max-w-7xl mx-auto space-y-8">
-        {/* Header con Selettore Vista, QR Profilo Pubblico e Tasto + Aggiungi Carta */}
-        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 bg-slate-900 border border-slate-800 p-6 rounded-2xl shadow-xl">
-          <div>
-            <h1 className="text-xl font-bold text-amber-400">🛡️ Ashkro's Vault - Il tuo Binder</h1>
-            <p className="text-xs text-slate-400 mt-1">
-              Gestisci la tua collezione TCG, modifica la lingua delle carte e condividi il QR del tuo profilo.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="inline-flex bg-slate-950 border border-slate-800 rounded-xl p-1 text-xs">
-              <button
-                type="button"
-                onClick={() => setViewMode('grid')}
-                className={`px-3 py-1.5 rounded-lg font-bold transition ${
-                  viewMode === 'grid'
-                    ? 'bg-amber-500 text-slate-950'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                🗂️ Griglia
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('binder3d')}
-                className={`px-3 py-1.5 rounded-lg font-bold transition ${
-                  viewMode === 'binder3d'
-                    ? 'bg-amber-500 text-slate-950'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                📖 Binder 3D
-              </button>
+        {/* Header con Selettore Vista, Banner Lockdown vicino ad Aggiungi Carta e Tasto + Aggiungi Carta */}
+        <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl shadow-xl space-y-4">
+          <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+            <div>
+              <h1 className="text-xl font-bold text-amber-400">🛡️ Ashkro's Vault - Il tuo Binder</h1>
+              <p className="text-xs text-slate-400 mt-1">
+                Gestisci la tua collezione TCG, modifica la lingua delle carte e condividi il QR del tuo profilo.
+              </p>
             </div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="inline-flex bg-slate-950 border border-slate-800 rounded-xl p-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('grid')}
+                  className={`px-3 py-1.5 rounded-lg font-bold transition ${
+                    viewMode === 'grid'
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  🗂️ Griglia
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('binder3d')}
+                  className={`px-3 py-1.5 rounded-lg font-bold transition ${
+                    viewMode === 'binder3d'
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  📖 Binder 3D
+                </button>
+              </div>
 
-            <a
-              href={publicProfilePath}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold rounded-xl text-xs border border-amber-500/30 transition-all"
-            >
-              🔗 Binder Pubblico QR
-            </a>
+              <a
+                href={publicProfilePath}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold rounded-xl text-xs border border-amber-500/30 transition-all"
+              >
+                🔗 Binder Pubblico QR
+              </a>
 
-            <a
-              href="/add-card"
-              className="px-5 py-2.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold rounded-xl text-xs transition-all shadow-lg flex items-center gap-2"
-            >
-              <span>➕</span> Aggiungi Carta
-            </a>
+              <a
+                href="/add-card"
+                className="px-5 py-2.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold rounded-xl text-xs transition-all shadow-lg flex items-center gap-2"
+              >
+                <span>➕</span> Aggiungi Carta
+              </a>
+            </div>
           </div>
+
+          {/* Banner Lockdown Attivo vicino ad "Aggiungi Carta" */}
+          {activeLockdowns.length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-slate-800">
+              {activeLockdowns.map((lk) => {
+                const cName = lk.card_name || 'Carta non specificata';
+                const cNum = lk.card_number || 'N/D';
+                const cSet = lk.set_name || 'Edizione non specificata';
+
+                return (
+                  <div
+                    key={lk.id}
+                    className="bg-red-500/15 border border-red-500/50 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="text-xs text-red-200 leading-relaxed">
+                      <span className="font-extrabold text-red-400">🔒 ATTENZIONE! </span>
+                      Lockdown attivo per la carta{' '}
+                      <strong className="text-white">{cName}</strong>,{' '}
+                      <strong className="text-white">{cNum}</strong>, dell'edizione{' '}
+                      <strong className="text-white">{cSet}</strong>. Non sarà possibile aggiungere
+                      questa carta alla propria collezione fino alla fine del blocco.
+                      {lk.reported_by_name && (
+                        <span className="block text-[11px] text-red-300/90 mt-0.5">
+                          Segnalato da: <strong>{lk.reported_by_name}</strong> •{' '}
+                          <a href="/notizie" className="underline hover:text-white">
+                            Vedi dettagli in Notizie ↗
+                          </a>
+                        </span>
+                      )}
+                    </div>
+
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => handleReleaseCardLockdown(lk.id, cName)}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-[11px] shrink-0 self-start sm:self-center"
+                      >
+                        🔓 Termina Lockdown (Admin)
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Box QR Code Pubblico del Profilo (accessibile anche a utenti non registrati) */}
@@ -388,6 +569,7 @@ export default function BinderPage() {
               const displayImage = card.image_url || card.card_image || '';
               const qrTargetId = card.public_qr_code_id || card.id;
               const currentLang = languageDrafts[card.id] ?? (card.language || 'IT');
+              const cardLockdown = findCardActiveLockdown(card);
               const isGradedCard =
                 card.is_graded === 'graded' ||
                 Boolean(card.grade_company) ||
@@ -402,7 +584,11 @@ export default function BinderPage() {
                 <div
                   key={card.id}
                   className={`bg-slate-900 border rounded-2xl p-4 flex flex-col justify-between shadow-xl ${
-                    card.is_favorite ? 'border-amber-400/70' : 'border-slate-800'
+                    cardLockdown
+                      ? 'border-red-500/70'
+                      : card.is_favorite
+                        ? 'border-amber-400/70'
+                        : 'border-slate-800'
                   }`}
                 >
                   <div>
@@ -523,7 +709,7 @@ export default function BinderPage() {
                     </div>
                   </div>
 
-                  <div className="mt-4 pt-3 border-t border-slate-800 space-y-3">
+                  <div className="mt-4 pt-3 border-t border-slate-800 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <div className="text-[10px] space-y-1">
                         <span className="text-amber-400 font-semibold block">Passaporto QR</span>
@@ -554,6 +740,32 @@ export default function BinderPage() {
                         />
                       </div>
                     </div>
+
+                    {cardLockdown ? (
+                      isAdmin ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleReleaseCardLockdown(cardLockdown.id, card.card_name)
+                          }
+                          className="w-full py-2 bg-emerald-500/15 hover:bg-emerald-500 hover:text-slate-950 text-emerald-300 text-xs font-bold rounded-xl border border-emerald-500/40 transition-all"
+                        >
+                          🔓 Termina Lockdown (Admin)
+                        </button>
+                      ) : (
+                        <div className="w-full text-center py-2 bg-red-500/15 text-red-300 text-[11px] font-bold rounded-xl border border-red-500/40">
+                          🔒 In Lockdown ({cardLockdown.reported_by_name || 'Utente'})
+                        </div>
+                      )
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleActivateCardLockdown(card)}
+                        className="w-full py-2 bg-red-500/10 hover:bg-red-500/20 text-red-300 text-xs font-bold rounded-xl border border-red-500/30 transition-all"
+                      >
+                        🔒 Metti in Lockdown
+                      </button>
+                    )}
 
                     <a
                       href={`/edit-card/${card.id}`}
