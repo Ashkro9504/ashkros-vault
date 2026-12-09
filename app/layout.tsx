@@ -15,6 +15,11 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Ashkro's Vault - Registro TCG & Binder Virtuale",
   description: "Attestazione di proprietà e catalogazione carte TCG raw",
+  icons: {
+    icon: "/vault-icon.png",
+    shortcut: "/vault-icon.png",
+    apple: "/vault-icon.png",
+  },
 };
 
 export default function RootLayout({
@@ -35,8 +40,8 @@ export default function RootLayout({
         </div>
 
         {/* Barra di Navigazione Rapida Globale a piè di pagina */}
-        <nav className="fixed bottom-0 left-0 right-0 z-50 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 px-4 py-3 shadow-2xl">
-          <div className="max-w-md mx-auto flex justify-around items-center text-xs font-semibold">
+        <nav className="fixed bottom-0 left-0 right-0 z-50 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 px-3 py-3 shadow-2xl">
+          <div className="max-w-lg mx-auto flex justify-around items-center text-xs font-semibold">
             <a href="/binder" className="flex flex-col items-center gap-1 text-slate-400 hover:text-amber-400 transition-colors">
               <span className="text-lg">🛡️</span>
               <span>Il tuo Binder</span>
@@ -44,6 +49,10 @@ export default function RootLayout({
             <a href="/profile" className="flex flex-col items-center gap-1 text-slate-400 hover:text-amber-400 transition-colors">
               <span className="text-lg">👤</span>
               <span>Profilo</span>
+            </a>
+            <a href="/notizie" className="flex flex-col items-center gap-1 text-slate-400 hover:text-amber-400 transition-colors">
+              <span className="text-lg">📰</span>
+              <span>Notizie</span>
             </a>
             <a href="/trade" className="flex flex-col items-center gap-1 text-slate-400 hover:text-amber-400 transition-colors">
               <span className="text-lg">🤝</span>
