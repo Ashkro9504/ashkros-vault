@@ -381,7 +381,7 @@ export default function BinderPage() {
     );
   }
 
-  const publicProfilePath = user?.id ? `/u/${user.id}` : '/binder';
+  const publicProfilePath = user?.id ? `/binder/${user.id}` : '/binder';
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-4 sm:p-6 md:p-12 pb-24">
@@ -496,12 +496,12 @@ export default function BinderPage() {
                 Chiunque inquadri questo QR apre il tuo binder con le immagini e i dettagli di ogni carta.
               </p>
               <p className="text-[11px] font-mono text-slate-400 break-all">
-                {`${siteOrigin}/u/${user.id}`}
+                {`${siteOrigin}/binder/${user.id}`}
               </p>
             </div>
             <div className="bg-white p-2.5 rounded-xl shadow-md shrink-0">
               <QRCodeSVG
-                value={`${siteOrigin}/u/${user.id}`}
+                value={`${siteOrigin}/binder/${user.id}`}
                 size={96}
                 level="H"
                 includeMargin={false}
