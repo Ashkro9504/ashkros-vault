@@ -63,8 +63,15 @@ export default function BinderPage() {
   const [sortBy, setSortBy] = useState<
     'favorites-first' | 'custom' | 'latest' | 'oldest' | 'alphabetical'
   >('favorites-first');
+  const [siteOrigin, setSiteOrigin] = useState('');
 
   const router = useRouter();
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      setSiteOrigin(window.location.origin);
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -479,7 +486,7 @@ export default function BinderPage() {
         </div>
 
         {/* Box QR Code Pubblico del Profilo (accessibile anche a utenti non registrati) */}
-        {user?.id && (
+        {user?.id && siteOrigin && (
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="space-y-1 text-center sm:text-left">
               <p className="text-xs font-bold text-amber-400">
@@ -489,12 +496,12 @@ export default function BinderPage() {
                 Chiunque inquadri questo QR apre il tuo binder con le immagini e i dettagli di ogni carta.
               </p>
               <p className="text-[11px] font-mono text-slate-400 break-all">
-                {typeof window !== 'undefined' ? `${window.location.origin}/u/${user.id}` : `/u/${user.id}`}
+                {`${siteOrigin}/u/${user.id}`}
               </p>
             </div>
             <div className="bg-white p-2.5 rounded-xl shadow-md shrink-0">
               <QRCodeSVG
-                value={`${typeof window !== 'undefined' ? window.location.origin : ''}/u/${user.id}`}
+                value={`${siteOrigin}/u/${user.id}`}
                 size={96}
                 level="H"
                 includeMargin={false}
@@ -732,12 +739,14 @@ export default function BinderPage() {
                       </div>
 
                       <div className="bg-white p-2 rounded-xl shadow-md shrink-0">
-                        <QRCodeSVG
-                          value={`${typeof window !== 'undefined' ? window.location.origin : ''}/card/${qrTargetId}`}
-                          size={88}
-                          level="H"
-                          includeMargin={false}
-                        />
+                        {siteOrigin && (
+                          <QRCodeSVG
+                            value={`${siteOrigin}/card/${qrTargetId}`}
+                            size={88}
+                            level="H"
+                            includeMargin={false}
+                          />
+                        )}
                       </div>
                     </div>
 
