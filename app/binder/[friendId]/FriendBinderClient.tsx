@@ -12,7 +12,11 @@ interface CardItem {
     large: string;
   };
   set_name: string;
+  card_number?: string | null;
   rarity: string;
+  language?: string | null;
+  is_graded?: boolean;
+  grade_label?: string | null;
 }
 
 const supabase = createClient(
@@ -21,7 +25,7 @@ const supabase = createClient(
 );
 
 export default function FriendBinderClient({ friendId }: { friendId: string }) {
-  const [friendEmail, setFriendEmail] = useState('');
+  const [ownerName, setOwnerName] = useState('Collezionista');
   const [friendAvatar, setFriendAvatar] = useState('');
   const [friendCards, setFriendCards] = useState<CardItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -35,70 +39,102 @@ export default function FriendBinderClient({ friendId }: { friendId: string }) {
         setLoading(true);
         setErrorMsg('');
 
+        if (!friendId || !friendId.trim()) {
+          throw new Error('ID collezionista non valido.');
+        }
+
+        const cleanId = friendId.trim();
+
+        // Legge il profilo usando select('*') così non fallisce se una colonna specifica non esiste
         const { data: profileData, error: profileError } = await supabase
           .from('profiles')
-          .select('email, avatar_url, full_name, username')
-          .eq('id', friendId)
+          .select('*')
+          .eq('id', cleanId)
           .maybeSingle();
 
         if (!active) return;
 
-        if (profileError || !profileData) {
-          throw new Error('Impossibile trovare il profilo di questo collezionista.');
+        if (profileError) {
+          throw new Error(`Errore lettura profilo: ${profileError.message}`);
         }
 
-        const displayTitle =
-          profileData.full_name ||
-          profileData.username ||
-          profileData.email ||
-          'Collezionista';
+        const resolvedOwner =
+          profileData?.full_name ||
+          profileData?.username ||
+          profileData?.display_name ||
+          profileData?.name ||
+          profileData?.email ||
+          (profileData ? 'Collezionista del Vault' : 'Collezionista');
 
-        setFriendEmail(displayTitle);
-        setFriendAvatar(profileData.avatar_url || '');
+        setOwnerName(String(resolvedOwner));
+        setFriendAvatar(profileData?.avatar_url || '');
 
-        let { data: cardsData, error: cardsError } = await supabase
+        // Carica le carte da user_cards
+        const { data: userCardsData, error: userCardsError } = await supabase
           .from('user_cards')
           .select('*')
-          .eq('user_id', friendId)
+          .eq('user_id', cleanId)
           .order('binder_order', { ascending: true, nullsFirst: false })
           .order('created_at', { ascending: false });
 
-        if (cardsError || !cardsData || cardsData.length === 0) {
-          const fallback = await supabase
+        if (!active) return;
+
+        if (userCardsError) {
+          throw new Error(`Errore caricamento collezione: ${userCardsError.message}`);
+        }
+
+        let rawCards: any[] = userCardsData || [];
+
+        // Se user_cards è vuoto, controlla anche eventuali carte in 'cards'
+        if (rawCards.length === 0) {
+          const { data: fallbackCards } = await supabase
             .from('cards')
             .select('*')
-            .eq('user_id', friendId);
-          if (!fallback.error && fallback.data) {
-            cardsData = fallback.data;
-            cardsError = null;
+            .eq('user_id', cleanId);
+
+          if (fallbackCards && fallbackCards.length > 0) {
+            rawCards = fallbackCards;
           }
         }
 
-        if (!active) return;
-
-        if (cardsError) {
-          throw new Error("Errore durante il caricamento del binder dell'amico.");
+        // Se né il profilo né alcuna carta esistono per quell'ID, allora l'ID non corrisponde a un utente esistente
+        if (!profileData && rawCards.length === 0) {
+          throw new Error('Impossibile trovare il profilo di questo collezionista.');
         }
 
-        const formattedCards: CardItem[] = (cardsData || []).map((item: any) => {
+        const formattedCards: CardItem[] = rawCards.map((item: any) => {
           const imgUrl = item.image_url || item.card_image || '';
+          const isGraded =
+            item.is_graded === 'graded' ||
+            Boolean(item.grade_company) ||
+            item.grade_score != null;
+          const gradeLabel =
+            item.grade ||
+            (item.grade_company
+              ? `${item.grade_company} ${item.grade_score ?? ''}`.trim()
+              : null);
+
           return {
             id: item.id,
             card_id: item.card_id,
-            name: item.card_name || item.name || 'Carta Pokémon',
+            name: item.card_name || item.name || 'Carta TCG',
             images: {
               small: imgUrl,
               large: imgUrl,
             },
             set_name: item.set_name || 'Set sconosciuto',
-            rarity: item.rarity || 'Comune',
+            card_number: item.card_number || null,
+            rarity: item.rarity || 'N/D',
+            language: item.language || null,
+            is_graded: isGraded,
+            grade_label: gradeLabel,
           };
         });
 
         setFriendCards(formattedCards);
       } catch (err: any) {
         if (active) {
-          setErrorMsg(err.message || 'Errore imprevisto.');
+          setErrorMsg(err?.message || 'Errore imprevisto.');
         }
       } finally {
         if (active) {
@@ -129,7 +165,11 @@ export default function FriendBinderClient({ friendId }: { friendId: string }) {
           <div className="flex items-center gap-4">
             <div className="w-14 h-14 rounded-full bg-slate-950 border border-amber-500/40 flex items-center justify-center overflow-hidden flex-shrink-0">
               {friendAvatar ? (
-                <img src={friendAvatar} alt="Avatar Amico" className="w-full h-full object-cover" />
+                <img
+                  src={friendAvatar}
+                  alt="Avatar Collezionista"
+                  className="w-full h-full object-cover"
+                />
               ) : (
                 <span className="text-amber-400 font-bold text-xl">🛡️</span>
               )}
@@ -137,10 +177,10 @@ export default function FriendBinderClient({ friendId }: { friendId: string }) {
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-[10px] bg-amber-500/10 border border-amber-500/30 text-amber-400 px-2 py-0.5 rounded-full font-mono uppercase tracking-wider">
-                  Binder in Sola Lettura
+                  Binder Pubblico • Sola Lettura
                 </span>
               </div>
-              <h1 className="text-lg md:text-xl font-bold text-slate-100 mt-1">{friendEmail}</h1>
+              <h1 className="text-lg md:text-xl font-bold text-slate-100 mt-1">{ownerName}</h1>
             </div>
           </div>
 
@@ -199,10 +239,25 @@ export default function FriendBinderClient({ friendId }: { friendId: string }) {
                     <h3 className="font-bold text-slate-200 text-xs truncate" title={card.name}>
                       {card.name}
                     </h3>
-                    <p className="text-[10px] text-slate-400 truncate">{card.set_name}</p>
-                    <span className="inline-block text-[9px] bg-slate-950 border border-slate-800 text-amber-400 px-2 py-0.5 rounded-full font-mono mt-1">
-                      {card.rarity}
-                    </span>
+                    <p className="text-[10px] text-slate-400 truncate">
+                      {card.set_name}
+                      {card.card_number ? ` • #${card.card_number}` : ''}
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-1 pt-1">
+                      <span className="inline-block text-[9px] bg-slate-950 border border-slate-800 text-amber-400 px-2 py-0.5 rounded-full font-mono">
+                        {card.rarity}
+                      </span>
+                      {card.language && (
+                        <span className="inline-block text-[9px] bg-slate-950 border border-slate-800 text-sky-300 px-2 py-0.5 rounded-full font-mono">
+                          {card.language}
+                        </span>
+                      )}
+                      {card.is_graded && card.grade_label && (
+                        <span className="inline-block text-[9px] bg-amber-500/15 border border-amber-500/40 text-amber-300 px-2 py-0.5 rounded-full font-mono">
+                          {card.grade_label}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
               ))}
