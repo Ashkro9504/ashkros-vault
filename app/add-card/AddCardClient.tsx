@@ -11,6 +11,15 @@ interface ApiCardItem {
   localId?: string;
 }
 
+interface ActiveLockdownItem {
+  id: string;
+  card_name?: string | null;
+  card_number?: string | null;
+  set_name?: string | null;
+  reported_by_name?: string | null;
+  is_active_lockdown?: boolean;
+}
+
 export default function AddCardClient() {
   const router = useRouter();
 
@@ -24,6 +33,9 @@ export default function AddCardClient() {
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+
+  // Lockdown attivi caricati da news_posts
+  const [activeLockdowns, setActiveLockdowns] = useState<ActiveLockdownItem[]>([]);
 
   // Ricerca per solo nome carta su tutte le espansioni
   const [searchName, setSearchName] = useState('');
@@ -42,6 +54,18 @@ export default function AddCardClient() {
   const [gradeScore, setGradeScore] = useState('');
   const [purchasePrice, setPurchasePrice] = useState('');
 
+  async function loadActiveLockdowns() {
+    const { data, error } = await supabase
+      .from('news_posts')
+      .select('id, card_name, card_number, set_name, reported_by_name, is_active_lockdown')
+      .eq('category', 'lockdown')
+      .eq('is_active_lockdown', true);
+
+    if (!error && data) {
+      setActiveLockdowns(data as ActiveLockdownItem[]);
+    }
+  }
+
   useEffect(() => {
     let isMounted = true;
 
@@ -57,7 +81,10 @@ export default function AddCardClient() {
         return;
       }
 
-      setCheckingAuth(false);
+      await loadActiveLockdowns();
+      if (isMounted) {
+        setCheckingAuth(false);
+      }
     }
 
     checkSession();
@@ -66,6 +93,29 @@ export default function AddCardClient() {
       isMounted = false;
     };
   }, [router, supabase]);
+
+  const matchedLockdown = useMemo(() => {
+    const targetName = cardName.trim().toLowerCase();
+    if (!targetName) return null;
+
+    const targetNumber = cardNumber.trim().toLowerCase();
+    const targetSet = setName.trim().toLowerCase();
+
+    return (
+      activeLockdowns.find((lk) => {
+        const lkName = (lk.card_name || '').trim().toLowerCase();
+        const lkNumber = (lk.card_number || '').trim().toLowerCase();
+        const lkSet = (lk.set_name || '').trim().toLowerCase();
+
+        // Se sono valorizzati anche numero ed edizione, controlla la corrispondenza completa;
+        // se numero o edizione non sono compilati, controlla almeno nome + eventuale campo presente
+        const sameName = lkName === targetName;
+        const sameNumber = !targetNumber || !lkNumber || lkNumber === targetNumber;
+        const sameSet = !targetSet || !lkSet || lkSet === targetSet;
+        return sameName && sameNumber && sameSet;
+      }) || null
+    );
+  }, [activeLockdowns, cardName, cardNumber, setName]);
 
   const handleSearchByName = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -142,6 +192,7 @@ export default function AddCardClient() {
       setRarity(source.rarity || '');
       setCardNumber(source.localId || item.localId || '');
       setCardImage(baseImage ? `${baseImage}/high.webp` : '');
+      await loadActiveLockdowns();
     } catch {
       setCardName(item.name || '');
       setCardImage(item.image ? `${item.image}/high.webp` : '');
@@ -159,6 +210,19 @@ export default function AddCardClient() {
 
     if (!cardName.trim()) {
       setErrorMsg('Seleziona una carta dai risultati o inserisci almeno il nome.');
+      return;
+    }
+
+    await loadActiveLockdowns();
+
+    if (matchedLockdown) {
+      const displayCardName = matchedLockdown.card_name || cardName.trim();
+      const displayCardNumber = matchedLockdown.card_number || cardNumber.trim() || 'N/D';
+      const displaySetName = matchedLockdown.set_name || setName.trim() || 'Edizione non specificata';
+
+      setErrorMsg(
+        `ATTENZIONE! Lockdown attivo per la carta ${displayCardName}, ${displayCardNumber}, dell'edizione ${displaySetName}. Non sarà possibile aggiungere questa carta alla propria collezione fino alla fine del blocco.`
+      );
       return;
     }
 
@@ -233,6 +297,10 @@ export default function AddCardClient() {
     );
   }
 
+  const lockdownCardName = matchedLockdown?.card_name || cardName.trim() || 'Carta';
+  const lockdownCardNumber = matchedLockdown?.card_number || cardNumber.trim() || 'N/D';
+  const lockdownSetName = matchedLockdown?.set_name || setName.trim() || 'Edizione non specificata';
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-4 sm:p-6 md:p-12 pb-24">
       <div className="max-w-3xl mx-auto space-y-6">
@@ -251,6 +319,24 @@ export default function AddCardClient() {
             ← Vai al Profilo
           </button>
         </div>
+
+        {matchedLockdown && (
+          <div className="bg-red-500/15 border border-red-500/50 text-red-200 text-xs p-4 rounded-xl font-medium space-y-1">
+            <p className="font-extrabold text-red-400">
+              🔒 ATTENZIONE! Lockdown attivo per la carta {lockdownCardName},{' '}
+              {lockdownCardNumber}, dell'edizione {lockdownSetName}. Non sarà possibile
+              aggiungere questa carta alla propria collezione fino alla fine del blocco.
+            </p>
+            {matchedLockdown.reported_by_name && (
+              <p className="text-[11px] text-red-300/90">
+                Segnalato da: <strong>{matchedLockdown.reported_by_name}</strong> •{' '}
+                <a href="/notizie" className="underline hover:text-white">
+                  Vedi dettagli in Notizie ↗
+                </a>
+              </p>
+            )}
+          </div>
+        )}
 
         {errorMsg && (
           <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-xs p-4 rounded-xl font-medium">
@@ -480,10 +566,14 @@ export default function AddCardClient() {
 
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || Boolean(matchedLockdown)}
               className="w-full py-3 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-xl transition-all shadow-lg disabled:opacity-50 mt-2"
             >
-              {saving ? 'Salvataggio nel binder...' : 'Salva Carta nel Binder'}
+              {matchedLockdown
+                ? '🔒 Carta in Lockdown — Salvataggio bloccato'
+                : saving
+                  ? 'Salvataggio nel binder...'
+                  : 'Salva Carta nel Binder'}
             </button>
           </form>
         </div>
